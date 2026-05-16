@@ -1,0 +1,6 @@
+{
+  "name": "VoiceSphere GPT",
+  "description": "An AI-powered voice assistant with RAG capabilities for document-aware conversations.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

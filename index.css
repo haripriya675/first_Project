@@ -1,0 +1,353 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Mic, 
+  MicOff, 
+  Send, 
+  Upload, 
+  Settings as SettingsIcon, 
+  MessageSquare, 
+  Volume2, 
+  VolumeX,
+  FileText,
+  Loader2,
+  Trash2
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+
+interface Message {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: Date;
+}
+
+export default function App() {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [systemPrompt, setSystemPrompt] = useState('You are a helpful voice assistant. Keep your responses concise and naturally conversational.');
+  const [showSettings, setShowSettings] = useState(false);
+  const [uploadedFile, setUploadedFile] = useState<string | null>(null);
+  
+  const recognitionRef = useRef<any>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Initialize Speech Recognition
+  useEffect(() => {
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      recognitionRef.current = new SpeechRecognition();
+      recognitionRef.current.continuous = false;
+      recognitionRef.current.interimResults = false;
+      recognitionRef.current.lang = 'en-US';
+
+      recognitionRef.current.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript;
+        setInput(transcript);
+        setIsRecording(false);
+        // Automatically send after voice input
+        sendMessage(transcript);
+      };
+
+      recognitionRef.current.onerror = () => {
+        setIsRecording(false);
+      };
+
+      recognitionRef.current.onend = () => {
+        setIsRecording(false);
+      };
+    }
+  }, []);
+
+  // Scroll to bottom
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  const toggleRecording = () => {
+    if (isRecording) {
+      recognitionRef.current?.stop();
+    } else {
+      setIsRecording(true);
+      recognitionRef.current?.start();
+    }
+  };
+
+  const speak = (text: string) => {
+    // Cancel any ongoing speech
+    window.speechSynthesis.cancel();
+    
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.onstart = () => setIsSpeaking(true);
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const stopSpeaking = () => {
+    window.speechSynthesis.cancel();
+    setIsSpeaking(false);
+  };
+
+  const sendMessage = async (text: string = input) => {
+    if (!text.trim() || isLoading) return;
+
+    const userMsg: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: text,
+      timestamp: new Date(),
+    };
+
+    setMessages(prev => [...prev, userMsg]);
+    setInput('');
+    setIsLoading(true);
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text, systemPrompt }),
+      });
+
+      const data = await response.json();
+      
+      const assistantMsg: Message = {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        content: data.text,
+        timestamp: new Date(),
+      };
+
+      setMessages(prev => [...prev, assistantMsg]);
+      speak(data.text);
+    } catch (error) {
+      console.error('Chat error:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsUploading(true);
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const response = await fetch('/api/upload', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setUploadedFile(file.name);
+      } else {
+        alert('Upload failed: ' + data.error);
+      }
+    } catch (error) {
+      console.error('Upload error:', error);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const clearChat = () => {
+    setMessages([]);
+    stopSpeaking();
+  };
+
+  return (
+    <div className="flex flex-col h-screen bg-[#0A0A0B] text-white font-sans selection:bg-orange-500/30">
+      {/* Header */}
+      <header className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-black/20 backdrop-blur-md sticky top-0 z-10">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-orange-600 flex items-center justify-center shadow-lg shadow-orange-600/20">
+            <MessageSquare className="w-6 h-6 text-white" />
+          </div>
+          <h1 className="text-xl font-semibold tracking-tight">VoiceSphere GPT</h1>
+        </div>
+        
+        <div className="flex items-center gap-2">
+          <button 
+            onClick={() => setShowSettings(!showSettings)}
+            className="p-2 hover:bg-white/10 rounded-lg transition-colors text-white/70 hover:text-white"
+          >
+            <SettingsIcon className="w-5 h-5" />
+          </button>
+          <button 
+            onClick={clearChat}
+            className="p-2 hover:bg-red-500/10 rounded-lg transition-colors text-white/70 hover:text-red-400"
+          >
+            <Trash2 className="w-5 h-5" />
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 overflow-hidden flex flex-col relative">
+        {/* Settings Panel */}
+        <AnimatePresence>
+          {showSettings && (
+            <motion.div 
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="bg-[#151518] border-b border-white/10 overflow-hidden"
+            >
+              <div className="p-6 max-w-3xl mx-auto space-y-4">
+                <div>
+                  <label className="text-xs font-semibold uppercase tracking-wider text-white/40 block mb-2">System Instructions</label>
+                  <textarea 
+                    value={systemPrompt}
+                    onChange={(e) => setSystemPrompt(e.target.value)}
+                    className="w-full bg-black/40 border border-white/10 rounded-lg p-3 text-sm focus:outline-none focus:border-orange-500/50 resize-none h-24"
+                    placeholder="Set how you want the AI to behave..."
+                  />
+                </div>
+                <div className="flex items-center justify-between py-2">
+                  <div className="flex items-center gap-2">
+                    <div className={`w-2 h-2 rounded-full ${uploadedFile ? 'bg-green-500' : 'bg-white/20'}`} />
+                    <span className="text-sm font-medium text-white/70">
+                      {uploadedFile ? `Indexed: ${uploadedFile}` : 'No Knowledge Base Uploaded'}
+                    </span>
+                  </div>
+                  <label className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg cursor-pointer transition-all active:scale-95">
+                    <Upload className="w-4 h-4" />
+                    <span className="text-sm font-medium">Upload PDF for RAG</span>
+                    <input type="file" accept=".pdf" className="hidden" onChange={handleFileUpload} />
+                    {isUploading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  </label>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Messages */}
+        <div ref={scrollRef} className="flex-1 overflow-y-auto p-6 scroll-smooth space-y-8 max-w-4xl mx-auto w-full">
+          {messages.length === 0 && (
+            <div className="h-full flex flex-col items-center justify-center text-center space-y-6 animate-in fade-in duration-700">
+              <div className="w-20 h-20 rounded-3xl bg-white/5 flex items-center justify-center border border-white/10">
+                <Mic className="w-10 h-10 text-orange-500" />
+              </div>
+              <div className="space-y-2">
+                <h2 className="text-2xl font-bold">How can I help you today?</h2>
+                <p className="text-white/40 max-w-xs mx-auto text-sm leading-relaxed">
+                  Start speaking or type a message. Upload a PDF in settings to chat with your documents.
+                </p>
+              </div>
+            </div>
+          )}
+          
+          <AnimatePresence mode="popLayout">
+            {messages.map((msg) => (
+              <motion.div
+                key={msg.id}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                <div className={`max-w-[85%] sm:max-w-[70%] space-y-2`}>
+                  <div className={`p-4 rounded-2xl ${
+                    msg.role === 'user' 
+                      ? 'bg-orange-600 text-white shadow-lg shadow-orange-600/10' 
+                      : 'bg-white/5 border border-white/10 text-white/90'
+                    }`}>
+                    <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+                  </div>
+                  <div className={`flex items-center gap-2 px-2 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
+                    <span className="text-[10px] uppercase tracking-tighter text-white/30 font-bold">
+                      {msg.role === 'user' ? 'YOU' : 'AI Assistant'}
+                    </span>
+                    {msg.role === 'assistant' && (
+                      <button 
+                        onClick={() => speak(msg.content)}
+                        className="p-1 hover:text-orange-500 text-white/30 transition-colors"
+                      >
+                        <Volume2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+          {isLoading && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex justify-start">
+              <div className="bg-white/5 border border-white/10 px-4 py-3 rounded-2xl flex items-center gap-3">
+                <div className="flex gap-1">
+                  <span className="w-1.5 h-1.5 bg-white/40 rounded-full animate-bounce [animation-delay:-0.3s]" />
+                  <span className="w-1.5 h-1.5 bg-white/40 rounded-full animate-bounce [animation-delay:-0.15s]" />
+                  <span className="w-1.5 h-1.5 bg-white/40 rounded-full animate-bounce" />
+                </div>
+                <span className="text-xs font-semibold text-white/30 uppercase tracking-widest">Thinking</span>
+              </div>
+            </motion.div>
+          )}
+        </div>
+
+        {/* Input Area */}
+        <div className="p-6 bg-gradient-to-t from-[#0A0A0B] via-[#0A0A0B] to-transparent">
+          <div className="max-w-4xl mx-auto flex items-center gap-3">
+            <div className="relative flex-1 group">
+              <input 
+                type="text" 
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
+                placeholder={isRecording ? 'Listening...' : 'Ask me anything...'}
+                className={`w-full bg-[#151518] border border-white/10 hover:border-white/20 focus:border-orange-500/50 rounded-2xl py-4 pl-5 pr-14 transition-all focus:outline-none placeholder:text-white/20`}
+              />
+              <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                <button 
+                  onClick={() => sendMessage()}
+                  disabled={!input.trim()}
+                  className={`p-2 rounded-xl transition-all ${input.trim() ? 'text-orange-500 hover:bg-orange-500/10' : 'text-white/10 cursor-not-allowed'}`}
+                >
+                  <Send className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <motion.button 
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={toggleRecording}
+              className={`p-4 rounded-2xl flex items-center justify-center transition-all shadow-xl shadow-orange-500/5 ${
+                isRecording 
+                  ? 'bg-red-500 text-white animate-pulse' 
+                  : 'bg-orange-600 text-white'
+              }`}
+            >
+              {isRecording ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+            </motion.button>
+
+            {isSpeaking && (
+              <button 
+                onClick={stopSpeaking}
+                className="p-4 rounded-2xl bg-white/5 border border-white/10 text-orange-500 hover:bg-white/10 transition-all flex items-center gap-2"
+              >
+                <div className="flex gap-0.5 items-end h-4 pb-0.5">
+                  <div className="w-0.5 h-full bg-current animate-pulse [animation-duration:1s]" />
+                  <div className="w-0.5 h-2/3 bg-current animate-pulse [animation-duration:0.8s]" />
+                  <div className="w-0.5 h-full bg-current animate-pulse [animation-duration:1.2s]" />
+                </div>
+                <VolumeX className="w-6 h-6" />
+              </button>
+            )}
+          </div>
+          <p className="max-w-4xl mx-auto text-center mt-3 text-[10px] text-white/20 uppercase tracking-[0.2em] font-bold">
+            Powered by Gemini 3 Flash & LangChain • RAG Enabled
+          </p>
+        </div>
+      </main>
+    </div>
+  );
+}
